@@ -255,6 +255,12 @@ const EntregasView = {
     }, true);
 
     this.conteudo.addEventListener("click", (evento) => {
+      const colecaoAcomp = evento.target.closest("[data-colecao-acomp]");
+      if (colecaoAcomp) {
+        this.colecaoAcomp = colecaoAcomp.dataset.colecaoAcomp;
+        this.renderizarAcompanhamento();
+        return;
+      }
       const projeto = evento.target.closest("[data-filtro-colecao]");
       if (projeto) {
         this.alternarColecaoGrafico(projeto.dataset.filtroColecao);
@@ -280,6 +286,23 @@ const EntregasView = {
     this.dialogo.addEventListener("close", () => this.dialogo.classList.remove("detalhe--acompanhamento"));
 
     this.dialogo.addEventListener("click", (evento) => {
+      const etapa = evento.target.closest("[data-acomp-etapa]");
+      if (etapa) {
+        const abrir = etapa.getAttribute("aria-expanded") !== "true";
+        const topoAntes = etapa.getBoundingClientRect().top;
+        this.dialogo.querySelectorAll("[data-acomp-etapa]").forEach((botao) => {
+          const ativo = abrir && botao === etapa;
+          botao.setAttribute("aria-expanded", String(ativo));
+          const painel = document.getElementById(botao.getAttribute("aria-controls"));
+          if (painel) painel.hidden = !ativo;
+        });
+        this.dialogo.scrollTop += etapa.getBoundingClientRect().top - topoAntes;
+        if (abrir) {
+          const reduzir = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          etapa.closest(".acomp__item").scrollIntoView({ block: "nearest", behavior: reduzir ? "auto" : "smooth" });
+        }
+        return;
+      }
       if (evento.target === this.dialogo || evento.target.closest("[data-fechar]")) this.fecharDetalhe();
     });
     this.dialogo.addEventListener("close", () => this.devolverFoco(this.origemFoco));
@@ -1005,17 +1028,56 @@ const EntregasView = {
       ${this.renderizarProjetos(projetos, this.colecoesVisiveis())}
       ${this.renderizarEtapas(materiais)}
       <section class="bloco" aria-labelledby="acompanhamentoTitulo">
-        <div class="bloco__cabecalho">
+        <div class="bloco__cabecalho bloco__cabecalho--acomp">
           <div>
             <h3 class="bloco__titulo" id="acompanhamentoTitulo">Acompanhamento dos materiais</h3>
             <p class="bloco__subtitulo">Selecione um material para consultar disciplinas, responsáveis e datas. Consulta somente leitura.</p>
           </div>
-          <span class="contador">${this.n(materiais.length)}</span>
+          <div class="acomp-filtro__lado">
+            ${this.filtroColecaoAcomp()}
+            <span class="contador" id="acompContador" aria-live="polite"></span>
+          </div>
         </div>
-        ${this.tabela(materiais, `Materiais do ${CiclosEntrega.nomeCiclo(this.entrega)}`)}
+        <div id="acompTabela"></div>
       </section>
       ${blocoPendentes}
       ${this.renderizarNaoAgrupados(naoAgrupados)}`;
+    this.renderizarAcompanhamento();
+  },
+
+  colecaoAcomp: "TODAS",
+
+  filtroColecaoAcomp() {
+    const grade = '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>';
+    const ordem = ["LUDUS", "BASIS", "MUNDUS"];
+    const colecoes = ordem.map((chave) => CiclosEntrega.COLECOES_PROJETO.find((c) => c.chave === chave)).filter(Boolean);
+    const botao = (chave, rotulo, visual) => {
+      const ativo = this.colecaoAcomp === chave;
+      return `<button type="button" class="acomp-filtro__opcao${ativo ? " is-ativo" : ""}" data-colecao-acomp="${chave}" aria-pressed="${ativo}" title="${this.e(chave === "TODAS" ? "Todas as coleções" : `Coleção ${rotulo}`)}">${visual}<span class="acomp-filtro__texto">${this.e(rotulo)}</span></button>`;
+    };
+    return `<div class="acomp-filtro" role="group" aria-label="Filtrar materiais por coleção">
+              ${botao("TODAS", "Todas", `<span class="acomp-filtro__icone" aria-hidden="true">${grade}</span>`)}
+              ${colecoes.map((c) => botao(c.chave, c.nome, `<span class="projetos__marca acomp-filtro__marca" aria-hidden="true" style="--recorte-escala: ${c.recorte.escala}; --recorte-x: ${c.recorte.x}; --recorte-y: ${c.recorte.y}"><img src="${c.imagem}" alt="" width="${c.largura}" height="${c.altura}" decoding="async"></span>`)).join("")}
+            </div>`;
+  },
+
+  renderizarAcompanhamento() {
+    const alvo = Utils.qs("#acompTabela");
+    const contador = Utils.qs("#acompContador");
+    if (!alvo || !this.conjuntoAtual) return;
+    const chave = this.colecaoAcomp;
+    const lista = chave === "TODAS" ? this.conjuntoAtual : this.conjuntoAtual.filter((b) => Materiais.semAcento(b.colecao) === chave);
+    const rotulo = chave === "TODAS" ? "" : ` da coleção ${chave}`;
+    alvo.innerHTML = this.tabela(lista, `Materiais do ${CiclosEntrega.nomeCiclo(this.entrega)}${rotulo}`);
+    if (contador) {
+      contador.textContent = this.n(lista.length);
+      contador.setAttribute("aria-label", `${lista.length} ${lista.length === 1 ? "material" : "materiais"}${rotulo}`);
+    }
+    Utils.qsa("[data-colecao-acomp]", this.conteudo).forEach((b) => {
+      const ativo = b.dataset.colecaoAcomp === chave;
+      b.classList.toggle("is-ativo", ativo);
+      b.setAttribute("aria-pressed", String(ativo));
+    });
   },
 
   renderizar() {
@@ -1074,14 +1136,18 @@ const EntregasView = {
       : '<span class="chip chip--sem-dados">Sem dados</span>';
     const vazio = '<span class="vazio">—</span>';
     const valor = (r, campo) => (Processamento.preenchido(r.campos[campo]) ? this.e(r.campos[campo]) : vazio);
+    const pendDados = Pendencias.dados(this.proc);
+    const chipFrente = (r, status) => (pendDados && pendDados.disponivel && Pendencias.frente(r, status).estado === Pendencias.ESTADO
+      ? '<span class="chip chip--pendente chip--disponivel-checklist">Disponível para Checklist</span>'
+      : this.chip(status));
     const linhasChecklist = frentes.map(({ r, f }) => {
       const status = statusPorRegistro.get(r.id) || STATUS.NAO_INICIADO;
       const nome = f.modulo
         ? `${this.e(nomeDisciplina(f))} — ${this.e(f.modulo)}`
         : `${this.e(f.original)}${anual ? ' <span class="tag tag--alerta">Módulo não identificado</span>' : ""}`;
-      return `<tr data-linha-base="${this.e(r.linhaBase)}" data-registro="${this.e(r.id)}"><th scope="row">${nome}</th><td>${valor(r, "responsavel")}</td><td>${valor(r, "inicioProducao")}</td><td>${valor(r, "fimProducao")}</td><td>${this.chip(status)}</td></tr>`;
+      return `<tr data-linha-base="${this.e(r.linhaBase)}" data-registro="${this.e(r.id)}"><th scope="row">${nome}</th><td>${valor(r, "responsavel")}</td><td>${valor(r, "inicioProducao")}</td><td>${valor(r, "fimProducao")}</td><td>${chipFrente(r, status)}</td></tr>`;
     }).join("");
-    return { linhasChecklist, statusMaterial, total: frentes.length };
+    return { linhasChecklist, statusMaterial, total: frentes.length, contagemChecklist };
   },
 
   abrirDetalhe(id, origem) {
@@ -1149,23 +1215,75 @@ const EntregasView = {
     if (!b) return;
     this.origemFoco = origem;
     const regs = (this.registrosPorMaterial.get(id) || []).slice().sort((a, c) => a.linhaBase - c.linhaBase);
-    const { linhasChecklist, total } = this.linhasFrentes(b, regs);
+    const { linhasChecklist, total, contagemChecklist } = this.linhasFrentes(b, regs);
     const p = this.progressoGeral(b);
     const pct = CiclosEntrega.formatarTaxa(p.percentual);
     const etapas = [
-      { nome: ETAPA_CHECKLIST.nome, status: CiclosEntrega.statusChecklist(b.checklist) },
-      ...ETAPAS_BOOK.map((e) => ({ nome: { bonecaSolicitada: "Boneca solicitada", bonecaRecebida: "Boneca recebida", grafica: "Enviado para impressão", separatas: "Separatas V4", gabaritos: "Gabaritos enviados" }[e.id] || e.nome, status: b.etapas[e.id].status }))
+      { id: ETAPA_CHECKLIST.id, nome: ETAPA_CHECKLIST.nome, status: CiclosEntrega.statusChecklist(b.checklist) },
+      ...ETAPAS_BOOK.map((e) => ({ id: e.id, def: e, nome: { bonecaSolicitada: "Boneca solicitada", bonecaRecebida: "Boneca recebida", grafica: "Enviado para impressão", separatas: "Separatas V4", gabaritos: "Gabaritos enviados" }[e.id] || e.nome, status: b.etapas[e.id].status }))
     ];
+    const u = (campo) => this.formatarValores(this.valoresUnicos(regs, campo));
+    const campoEtapa = (rotulo, conteudo) => `<div><dt>${rotulo}</dt><dd>${conteudo}</dd></div>`;
+    const ROTULOS_ETAPA = {
+      montagem: { responsavel: "Responsável", inicio: "Data de início", fim: "Data de conclusão", situacao: "Situação da montagem" },
+      bonecaSolicitada: { responsavel: "Registro da solicitação", campo: "Data da solicitação" },
+      bonecaRecebida: { campo: "Data de recebimento" },
+      qrCodes: { campo: "Registro de verificação" },
+      ajustes: { responsavel: "Responsável", inicio: "Data de início", fim: "Data de conclusão" },
+      grafica: { responsavel: "Responsável pelo envio", campo: "Data de envio à gráfica" },
+      separatas: { campo: "Registro das separatas", data: "Data" },
+      gabaritos: { campo: "Registro de envio", data: "Data" }
+    };
+    const cardChecklist = (tipo, rotulo, valor, icone) => `<div class="acomp__resumo-card acomp__resumo-card--${tipo}"><dt><span class="acomp__resumo-icone" aria-hidden="true"><svg viewBox="0 0 24 24">${icone}</svg></span><span class="acomp__resumo-rotulo">${rotulo}</span></dt><dd>${this.n(valor)}</dd></div>`;
+    const painelChecklist = () => {
+      const c = contagemChecklist;
+      const pctChecklist = total ? (b.checklist.concluido / total) * 100 : 0;
+      return `
+            <dl class="acomp__resumo">
+              ${cardChecklist("total", "Total de frentes", total, '<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>')}
+              ${cardChecklist("concluido", "Concluídas", c.concluido, '<circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/>')}
+              ${cardChecklist("andamento", "Em andamento", c.em_andamento, '<circle cx="12" cy="12" r="9"/><path d="M12 7v5h3.5"/>')}
+              ${cardChecklist("pendente", "Pendentes", c.nao_iniciado, '<path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.17a2 2 0 0 0-.59-1.42L12 12l-4.41 4.41A2 2 0 0 0 7 17.83V22"/><path d="M7 2v4.17a2 2 0 0 0 .59 1.42L12 12l4.41-4.41A2 2 0 0 0 17 6.17V2"/>')}
+              ${c.inconsistente ? cardChecklist("inconsistente", "Inconsistentes", c.inconsistente, '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5"/><path d="M12 16h.01"/>') : ""}
+            </dl>
+            <div class="acomp__detalhe-progresso">
+              <div class="acomp__progresso-topo"><span class="acomp__detalhe-rotulo">Progresso do checklist</span><span>${this.n(b.checklist.concluido)}/${this.n(total)} · ${CiclosEntrega.formatarTaxa(pctChecklist)}</span></div>
+              <div class="acomp__barra" role="progressbar" aria-label="Progresso do checklist" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${b.checklist.concluido}" aria-valuetext="${this.e(`${b.checklist.concluido} de ${total} frentes concluídas`)}"><span style="width:${pctChecklist.toFixed(2)}%"></span></div>
+            </div>
+            ${total ? `<div class="tabela__rolagem" tabindex="0" role="region" aria-label="Disciplinas e responsáveis do material">
+              <table class="tabela tabela--compacta detalhe-checklist__tabela">
+                <thead><tr><th scope="col">Frente</th><th scope="col">Responsável</th><th scope="col">Início checklist</th><th scope="col">Fim checklist</th><th scope="col">Status</th></tr></thead>
+                <tbody>${linhasChecklist}</tbody>
+              </table>
+            </div>` : '<p class="detalhe__vazio">Nenhuma frente registrada.</p>'}`;
+    };
+    const painelEtapa = (x) => {
+      const d = x.def;
+      const r = ROTULOS_ETAPA[x.id] || {};
+      const itens = [];
+      if (d.responsavel && r.responsavel) itens.push(campoEtapa(r.responsavel, u(d.responsavel)));
+      if (d.inicio) itens.push(campoEtapa(r.inicio, u(d.inicio)));
+      if (d.fim) itens.push(campoEtapa(r.fim, u(d.fim)));
+      if (d.campo && r.campo) itens.push(campoEtapa(r.campo, u(d.campo)));
+      if (d.data && r.data) itens.push(campoEtapa(r.data, u(d.data)));
+      itens.push(campoEtapa(r.situacao || "Situação", this.chip(x.status)));
+      const semSolicitacao = x.id === "bonecaRecebida" && b.etapas.bonecaRecebida.status === STATUS.CONCLUIDO && b.etapas.bonecaSolicitada.status !== STATUS.CONCLUIDO;
+      const aviso = semSolicitacao
+        ? `<div class="aviso" role="note">${ICONES.alerta}<p><strong>Recebimento sem solicitação válida.</strong> A boneca consta como recebida, mas a solicitação não está concluída.</p></div>`
+        : x.status === STATUS.INCONSISTENTE
+          ? `<div class="aviso" role="note">${ICONES.alerta}<p><strong>Etapa inconsistente.</strong> Os registros desta etapa apresentam divergência ou sequência inválida.</p></div>`
+          : "";
+      return `<dl class="acomp__detalhe-campos">${itens.join("")}</dl>${aviso}`;
+    };
     const indicador = (rotulo, valor) => `<div class="acomp__indicador"><span class="acomp__indicador-rotulo">${rotulo}</span><strong class="acomp__indicador-valor">${valor}</strong></div>`;
 
     this.dialogo.classList.add("detalhe--material", "detalhe--acompanhamento");
     this.detalhe.innerHTML = `
       <header class="detalhe__cabecalho">
-        <div>
-          <span class="detalhe__eyebrow">Acompanhamento / ${this.e(b.colecao)} / ${this.e(b.ano)} ano</span>
+        <div class="acomp__cabecalho" data-material="${this.e(b.id)}">
+          <span class="detalhe__eyebrow">${this.e(b.colecao)} · ${this.e(b.ano)} ano</span>
           <h2 class="detalhe__titulo" id="detalheTitulo">${this.e(b.nome)}</h2>
-          <p class="acomp__subtitulo">Detalhamento do material</p>
-          <code class="detalhe__id">${this.e(b.id)}</code>
+          <p class="acomp__subtitulo">Acompanhamento da produção</p>
         </div>
         <button type="button" class="detalhe__fechar" data-fechar aria-label="Fechar acompanhamento do material">${ICONES_ENTREGA.fechar}</button>
       </header>
@@ -1182,17 +1300,8 @@ const EntregasView = {
         </section>
         <section class="acomp__etapas" aria-labelledby="acompEtapasTitulo">
           <h3 class="acomp__secao" id="acompEtapasTitulo">Etapas de produção</h3>
-          <ol class="acomp__lista">${etapas.map((x) => `<li class="acomp__etapa acomp__etapa--${x.status}"><span class="acomp__icone" aria-hidden="true">${this.ICONES_STATUS[x.status]}</span><span class="acomp__nome">${this.e(x.nome)}</span><span class="acomp__status">${this.e(STATUS_ROTULO[x.status])}</span></li>`).join("")}</ol>
+          <ol class="acomp__lista">${etapas.map((x) => `<li class="acomp__item"><h4 class="acomp__item-titulo"><button type="button" class="acomp__etapa acomp__etapa--${x.status}" id="acompEtapa-${x.id}" aria-expanded="false" aria-controls="acompPainel-${x.id}" data-acomp-etapa><span class="acomp__icone" aria-hidden="true">${this.ICONES_STATUS[x.status]}</span><span class="acomp__nome">${this.e(x.nome)}</span><span class="acomp__status">${this.e(STATUS_ROTULO[x.status])}</span><span class="acomp__seta" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></span></button></h4><div class="acomp__painel" id="acompPainel-${x.id}" role="region" aria-labelledby="acompEtapa-${x.id}" hidden>${x.id === ETAPA_CHECKLIST.id ? painelChecklist() : painelEtapa(x)}</div></li>`).join("")}</ol>
         </section>
-        <details class="acomp__frentes">
-          <summary><span>Disciplinas e responsáveis</span><span class="acomp__contagem">${this.n(total)} ${total === 1 ? "frente" : "frentes"}</span></summary>
-          <div class="tabela__rolagem" tabindex="0" role="region" aria-label="Disciplinas e responsáveis do material">
-            <table class="tabela tabela--compacta detalhe-checklist__tabela">
-              <thead><tr><th scope="col">Frente</th><th scope="col">Responsável</th><th scope="col">Início checklist</th><th scope="col">Fim checklist</th><th scope="col">Status</th></tr></thead>
-              <tbody>${linhasChecklist}</tbody>
-            </table>
-          </div>
-        </details>
       </div>`;
     if (typeof this.dialogo.showModal === "function") {
       if (!this.dialogo.open) this.dialogo.showModal();
